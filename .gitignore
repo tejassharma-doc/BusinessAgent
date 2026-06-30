@@ -1,0 +1,43 @@
+# Python
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+venv/
+env/
+*.egg-info/
+.pytest_cache/
+
+# Logs
+*.log
+logs/
+consultant.log
+
+# Environment
+.env
+.env.local
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Temp files
+/tmp/
+*.tmp
+
+# Node modules (if any)
+node_modules/
+
+# Database
+*.db
+*.sqlite
+
+# Hermes
+hermes-agent/
+hindsight/

@@ -337,30 +337,82 @@ async def chat(message: ChatMessage, db = Depends(get_db)):
     try:
         import json
         import requests
+        from datetime import datetime, timedelta
         from app.models import (
             Clinic, Patient, Appointment, Invoice, Payment,
             Consultation, Prescription, AppointmentStatus
         )
-        from sqlalchemy import func
+        from sqlalchemy import func, and_
         
         question_lower = message.message.lower()
-        context_text = ""
+        context_parts = []
         
-        # Consultations
+        # Parse date ranges
+        now = datetime.now()
+        start_date = None
+        end_date = now
+        period_name = ""
+        
+        if "last month" in question_lower or "previous month" in question_lower:
+            start_date = (now.replace(day=1) - timedelta(days=1)).replace(day=1)
+            end_date = now.replace(day=1) - timedelta(days=1)
+            period_name = "last month"
+        elif "this month" in question_lower or "current month" in question_lower:
+            start_date = now.replace(day=1)
+            period_name = "this month"
+        elif "this year" in question_lower or "year to date" in question_lower:
+            start_date = now.replace(month=1, day=1)
+            period_name = "this year"
+        elif "last week" in question_lower:
+            start_date = now - timedelta(days=now.weekday() + 7)
+            end_date = now - timedelta(days=now.weekday() + 1)
+            period_name = "last week"
+        elif "today" in question_lower:
+            start_date = now.replace(hour=0, minute=0, second=0)
+            period_name = "today"
+        
+        # CONSULTATIONS
         if any(w in question_lower for w in ["consultation", "consult"]):
-            total = db.query(func.count(Consultation.id)).scalar() or 0
-            context_text = f"You completed {total} consultations."
+            if start_date:
+                total = db.query(func.count(Consultation.id)).join(
+                    Appointment, Consultation.appointmentId == Appointment.id
+                ).filter(
+                    and_(Appointment.slotTime >= start_date, Appointment.slotTime <= end_date)
+                ).scalar() or 0
+                context_parts.append(str(total) + " consultations " + period_name)
+            else:
+                total = db.query(func.count(Consultation.id)).scalar() or 0
+                context_parts.append(str(total) + " consultations total")
         
-        # Revenue
-        if any(w in question_lower for w in ["revenue", "income", "money"]):
-            total_revenue = float(db.query(func.sum(Invoice.total)).scalar() or 0)
-            context_text = f"Total revenue is ${total_revenue:,.2f}"
+        # REVENUE
+        if any(w in question_lower for w in ["revenue", "income", "earning", "sales", "money"]):
+            if start_date:
+                revenue = float(db.query(func.sum(Invoice.total)).filter(
+                    and_(Invoice.createdAt >= start_date, Invoice.createdAt <= end_date)
+                ).scalar() or 0)
+                context_parts.append("$" + str(round(revenue, 2)) + " revenue " + period_name)
+            else:
+                revenue = float(db.query(func.sum(Invoice.total)).scalar() or 0)
+                context_parts.append("$" + str(round(revenue, 2)) + " total revenue")
+        
+        # PATIENTS
+        if any(w in question_lower for w in ["patient", "client"]):
+            if start_date:
+                new_patients = db.query(func.count(Patient.id)).filter(
+                    and_(Patient.createdAt >= start_date, Patient.createdAt <= end_date)
+                ).scalar() or 0
+                context_parts.append(str(new_patients) + " new patients " + period_name)
+            else:
+                total_patients = db.query(func.count(Patient.id)).scalar() or 0
+                context_parts.append(str(total_patients) + " total patients")
+        
+        context_text = "; ".join(context_parts) if context_parts else ""
         
         # Try LLM
         llm_text = None
         if context_text:
             try:
-                prompt = f"Data: {context_text} Question: {message.message} Answer briefly."
+                prompt = "You are a healthcare business consultant. Data: " + context_text + " Question: " + message.message + " Give a direct answer in 1-2 sentences using the numbers provided."
                 
                 response = requests.post(
                     "http://localhost:11434/api/generate",
@@ -368,32 +420,30 @@ async def chat(message: ChatMessage, db = Depends(get_db)):
                         "model": "hf.co/unsloth/gemma-4-E2B-it-GGUF:latest",
                         "prompt": prompt,
                         "stream": False,
-                        "options": {"temperature": 0.5, "num_predict": 120}
+                        "options": {"temperature": 0.3, "num_predict": 120}
                     },
                     timeout=20
                 )
                 
                 if response.status_code == 200:
                     raw = response.json().get("response", "").strip()
-                    # Extract final answer after last <channel|>
                     if "<channel|>" in raw:
                         llm_text = raw.split("<channel|>")[-1].strip()
                     else:
                         llm_text = context_text
                     
             except Exception as e:
-                logger.error(f"Ollama: {e}")
+                logger.error("Ollama error: " + str(e))
         
-        # Fallback
-        if not llm_text or len(llm_text) < 2:
-            llm_text = context_text if context_text else "No data found."
+        if not llm_text or len(llm_text) < 3:
+            llm_text = context_text if context_text else "Ask about consultations, revenue, patients, or appointments."
         
         timestamp = datetime.now().isoformat()
         return ChatResponse(
             response=llm_text,
             timestamp=timestamp,
-            data={"model": "gemma-4-E2B-it"}
+            data={"model": "gemma-4-E2B-it", "period": period_name or "all-time"}
         )
     except Exception as e:
-        logger.error(f"Chat: {e}")
+        logger.error("Chat error: " + str(e))
         raise HTTPException(status_code=500, detail=str(e))

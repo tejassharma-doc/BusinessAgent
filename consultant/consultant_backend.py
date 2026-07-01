@@ -343,16 +343,14 @@ async def chat(message: ChatMessage, db = Depends(get_db)):
             Consultation, Prescription, AppointmentStatus
         )
         from sqlalchemy import func, and_
-        
+
         question_lower = message.message.lower()
-        context_parts = []
-        
-        # Parse date ranges
         now = datetime.now()
         start_date = None
         end_date = now
         period_name = ""
-        
+
+        # Parse date ranges
         if "last month" in question_lower or "previous month" in question_lower:
             start_date = (now.replace(day=1) - timedelta(days=1)).replace(day=1)
             end_date = now.replace(day=1) - timedelta(days=1)
@@ -360,84 +358,187 @@ async def chat(message: ChatMessage, db = Depends(get_db)):
         elif "this month" in question_lower or "current month" in question_lower:
             start_date = now.replace(day=1)
             period_name = "this month"
-        elif "this year" in question_lower or "year to date" in question_lower:
+        elif "this year" in question_lower or "year to date" in question_lower or "ytd" in question_lower:
             start_date = now.replace(month=1, day=1)
             period_name = "this year"
         elif "last week" in question_lower:
             start_date = now - timedelta(days=now.weekday() + 7)
             end_date = now - timedelta(days=now.weekday() + 1)
             period_name = "last week"
+        elif "this week" in question_lower:
+            start_date = now - timedelta(days=now.weekday())
+            period_name = "this week"
         elif "today" in question_lower:
             start_date = now.replace(hour=0, minute=0, second=0)
             period_name = "today"
-        
-        # CONSULTATIONS
-        if any(w in question_lower for w in ["consultation", "consult"]):
+
+        # Build rich context
+        context = {}
+
+        # CONSULTATIONS with detailed breakdown
+        if any(w in question_lower for w in ["consultation", "consult", "visit"]):
             if start_date:
                 total = db.query(func.count(Consultation.id)).join(
                     Appointment, Consultation.appointmentId == Appointment.id
                 ).filter(
                     and_(Appointment.slotTime >= start_date, Appointment.slotTime <= end_date)
                 ).scalar() or 0
-                context_parts.append(str(total) + " consultations " + period_name)
+
+                status_query = db.query(
+                    Consultation.status, func.count(Consultation.id).label("count")
+                ).join(Appointment, Consultation.appointmentId == Appointment.id).filter(
+                    and_(Appointment.slotTime >= start_date, Appointment.slotTime <= end_date)
+                ).group_by(Consultation.status).all()
+
+                status_breakdown = {str(s[0].value): s[1] for s in status_query}
+
+                clinic_query = db.query(
+                    Clinic.name, func.count(Consultation.id).label("count")
+                ).join(Appointment, Clinic.id == Appointment.clinicId
+                ).join(Consultation, Consultation.appointmentId == Appointment.id
+                ).filter(
+                    and_(Appointment.slotTime >= start_date, Appointment.slotTime <= end_date)
+                ).group_by(Clinic.name).order_by(func.count(Consultation.id).desc()).limit(3).all()
+
+                top_clinics = {c[0]: c[1] for c in clinic_query}
+
+                context["consultations"] = {
+                    "total": total,
+                    "period": period_name,
+                    "status_breakdown": status_breakdown,
+                    "top_clinics": top_clinics
+                }
             else:
                 total = db.query(func.count(Consultation.id)).scalar() or 0
-                context_parts.append(str(total) + " consultations total")
-        
-        # REVENUE
+                status_query = db.query(
+                    Consultation.status, func.count(Consultation.id)
+                ).group_by(Consultation.status).all()
+                status_breakdown = {str(s[0].value): s[1] for s in status_query}
+
+                clinic_query = db.query(
+                    Clinic.name, func.count(Consultation.id)
+                ).join(Appointment, Clinic.id == Appointment.clinicId
+                ).join(Consultation, Consultation.appointmentId == Appointment.id
+                ).group_by(Clinic.name).order_by(func.count(Consultation.id).desc()).limit(3).all()
+
+                top_clinics = {c[0]: c[1] for c in clinic_query}
+
+                context["consultations"] = {
+                    "total": total,
+                    "period": "all time",
+                    "status_breakdown": status_breakdown,
+                    "top_clinics": top_clinics
+                }
+
+        # REVENUE with collection analysis
         if any(w in question_lower for w in ["revenue", "income", "earning", "sales", "money"]):
             if start_date:
-                revenue = float(db.query(func.sum(Invoice.total)).filter(
+                total_revenue = float(db.query(func.sum(Invoice.total)).filter(
                     and_(Invoice.createdAt >= start_date, Invoice.createdAt <= end_date)
                 ).scalar() or 0)
-                context_parts.append("$" + str(round(revenue, 2)) + " revenue " + period_name)
+
+                collected = float(db.query(func.sum(Payment.amount)).filter(
+                    and_(Payment.paidAt >= start_date, Payment.paidAt <= end_date)
+                ).scalar() or 0)
+
+                clinic_rev = db.query(
+                    Clinic.name, func.sum(Invoice.total).label("revenue")
+                ).join(Invoice, Clinic.id == Invoice.clinicId).filter(
+                    and_(Invoice.createdAt >= start_date, Invoice.createdAt <= end_date)
+                ).group_by(Clinic.name).order_by(func.sum(Invoice.total).desc()).limit(3).all()
+
+                top_revenue_clinics = {c[0]: float(c[1]) for c in clinic_rev}
+
+                context["revenue"] = {
+                    "total": total_revenue,
+                    "collected": collected,
+                    "outstanding": total_revenue - collected,
+                    "collection_rate": round((collected / total_revenue * 100), 1) if total_revenue > 0 else 0,
+                    "period": period_name,
+                    "top_clinics": top_revenue_clinics
+                }
             else:
-                revenue = float(db.query(func.sum(Invoice.total)).scalar() or 0)
-                context_parts.append("$" + str(round(revenue, 2)) + " total revenue")
-        
+                total_revenue = float(db.query(func.sum(Invoice.total)).scalar() or 0)
+                collected = float(db.query(func.sum(Payment.amount)).scalar() or 0)
+
+                clinic_rev = db.query(
+                    Clinic.name, func.sum(Invoice.total).label("revenue")
+                ).join(Invoice, Clinic.id == Invoice.clinicId
+                ).group_by(Clinic.name).order_by(func.sum(Invoice.total).desc()).limit(3).all()
+
+                top_revenue_clinics = {c[0]: float(c[1]) for c in clinic_rev}
+
+                context["revenue"] = {
+                    "total": total_revenue,
+                    "collected": collected,
+                    "outstanding": total_revenue - collected,
+                    "collection_rate": round((collected / total_revenue * 100), 1) if total_revenue > 0 else 0,
+                    "period": "all time",
+                    "top_clinics": top_revenue_clinics
+                }
+
         # PATIENTS
         if any(w in question_lower for w in ["patient", "client"]):
             if start_date:
                 new_patients = db.query(func.count(Patient.id)).filter(
                     and_(Patient.createdAt >= start_date, Patient.createdAt <= end_date)
                 ).scalar() or 0
-                context_parts.append(str(new_patients) + " new patients " + period_name)
+                context["patients"] = {
+                    "new_patients": new_patients,
+                    "period": period_name
+                }
             else:
                 total_patients = db.query(func.count(Patient.id)).scalar() or 0
-                context_parts.append(str(total_patients) + " total patients")
-        
-        context_text = "; ".join(context_parts) if context_parts else ""
-        
-        # Try LLM
+                context["patients"] = {
+                    "total": total_patients,
+                    "period": "all time"
+                }
+
+        # Generate enhanced response with LLM
         llm_text = None
-        if context_text:
+        if context:
             try:
-                prompt = "You are a healthcare business consultant. Data: " + context_text + " Question: " + message.message + " Give a direct answer in 1-2 sentences using the numbers provided."
-                
+                prompt = "You are an expert healthcare business consultant. Analyze this data and provide a detailed, insightful answer.\n\nDATA: " + json.dumps(context) + "\n\nQUESTION: " + message.message + "\n\nProvide a comprehensive answer (3-5 sentences) with specific numbers, breakdowns, top performers, and actionable insights:"
+
                 response = requests.post(
                     "http://localhost:11434/api/generate",
                     json={
                         "model": "hf.co/unsloth/gemma-4-E2B-it-GGUF:latest",
                         "prompt": prompt,
                         "stream": False,
-                        "options": {"temperature": 0.3, "num_predict": 120}
+                        "options": {
+                            "temperature": 0.4,
+                            "num_predict": 250
+                        }
                     },
-                    timeout=20
+                    timeout=30
                 )
-                
+
                 if response.status_code == 200:
                     raw = response.json().get("response", "").strip()
                     if "<channel|>" in raw:
                         llm_text = raw.split("<channel|>")[-1].strip()
-                    else:
-                        llm_text = context_text
-                    
+
             except Exception as e:
-                logger.error("Ollama error: " + str(e))
-        
-        if not llm_text or len(llm_text) < 3:
-            llm_text = context_text if context_text else "Ask about consultations, revenue, patients, or appointments."
-        
+                logger.error("Ollama: " + str(e))
+
+        # Enhanced fallback
+        if not llm_text or len(llm_text) < 10:
+            if "revenue" in context:
+                r = context["revenue"]
+                llm_text = f"Total revenue for {r['period']} is ${r['total']:,.2f}. You collected ${r['collected']:,.2f} ({r['collection_rate']}% collection rate) with ${r['outstanding']:,.2f} outstanding."
+                if r['top_clinics']:
+                    top = list(r['top_clinics'].items())[0]
+                    llm_text += f" Top clinic: {top[0]} with ${top[1]:,.2f}."
+            elif "consultations" in context:
+                c = context["consultations"]
+                llm_text = f"You completed {c['total']} consultations {c['period']}."
+                if c['top_clinics']:
+                    top = list(c['top_clinics'].items())[0]
+                    llm_text += f" Top clinic: {top[0]} with {top[1]} consultations."
+            else:
+                llm_text = "Please ask about consultations, revenue, patients, or appointments."
+
         timestamp = datetime.now().isoformat()
         return ChatResponse(
             response=llm_text,
@@ -445,5 +546,7 @@ async def chat(message: ChatMessage, db = Depends(get_db)):
             data={"model": "gemma-4-E2B-it", "period": period_name or "all-time"}
         )
     except Exception as e:
-        logger.error("Chat error: " + str(e))
+        logger.error(f"Chat error: {e}")
+        import traceback
+        logger.error(traceback.format_exc())
         raise HTTPException(status_code=500, detail=str(e))

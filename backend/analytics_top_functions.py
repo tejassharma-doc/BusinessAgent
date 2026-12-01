@@ -90,7 +90,7 @@ class TopAnalytics:
 
         return [
             {
-                "mode": str(r[0].value) if r[0] else "unknown",
+                "mode": str(r[0]) if r[0] else "unknown",
                 "amount": float(r[1]),
                 "count": r[2],
                 "avg_amount": round(float(r[1]) / r[2], 2) if r[2] > 0 else 0
@@ -211,7 +211,7 @@ class TopAnalytics:
 
         for r in results:
             if r[0]:
-                gender = str(r[0].value)
+                gender = str(r[0])
                 count = r[1]
                 percentage = round((count / total * 100), 1) if total > 0 else 0
                 distribution[gender] = {
@@ -275,7 +275,7 @@ class TopAnalytics:
         results = query.group_by(Appointment.status).all()
 
         total = sum(r[1] for r in results)
-        no_shows = sum(r[1] for r in results if r[0] == AppointmentStatus.no_show)
+        no_shows = sum(r[1] for r in results if r[0] and str(r[0]).lower() == "no_show")
         rate = round((no_shows / total * 100), 1) if total > 0 else 0
 
         return {
@@ -292,7 +292,7 @@ class TopAnalytics:
 
         query_total = self.db.query(func.count(Appointment.id))
         query_cancelled = self.db.query(func.count(Appointment.id)).filter(
-            Appointment.status == AppointmentStatus.cancelled
+            func.lower(Appointment.status) == "cancelled"
         )
 
         if start_date:
@@ -405,7 +405,7 @@ class TopAnalytics:
         )
         query_completed = self.db.query(func.count(Consultation.id)).join(
             Appointment, Consultation.appointmentId == Appointment.id
-        ).filter(Consultation.status == ConsultationStatus.completed)
+        ).filter(func.lower(Consultation.status) == "completed")
 
         if start_date:
             query_total = query_total.filter(Appointment.slotTime >= start_date)
@@ -493,7 +493,7 @@ class TopAnalytics:
         from app.models import Payment, PaymentMode
 
         query = self.db.query(func.sum(Payment.amount)).filter(
-            Payment.mode == PaymentMode.cash
+            func.lower(Payment.mode) == "cash"
         )
 
         if start_date:

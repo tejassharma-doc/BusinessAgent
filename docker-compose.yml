@@ -44,4 +44,4 @@ services:
 networks:
   docehr:
     external: true
-    name: CHANGE_ME_db_network
+    name: docehr_stage_default

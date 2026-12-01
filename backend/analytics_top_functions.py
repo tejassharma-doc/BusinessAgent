@@ -76,7 +76,7 @@ class TopAnalytics:
         from app.models import Payment
 
         query = self.db.query(
-            Payment.paymentMode,
+            Payment.mode,
             func.sum(Payment.amount).label("amount"),
             func.count(Payment.id).label("count")
         )
@@ -86,7 +86,7 @@ class TopAnalytics:
         if end_date:
             query = query.filter(Payment.paidAt <= end_date)
 
-        results = query.group_by(Payment.paymentMode).order_by(desc("amount")).all()
+        results = query.group_by(Payment.mode).order_by(desc("amount")).all()
 
         return [
             {
@@ -493,7 +493,7 @@ class TopAnalytics:
         from app.models import Payment, PaymentMode
 
         query = self.db.query(func.sum(Payment.amount)).filter(
-            Payment.paymentMode == PaymentMode.cash
+            Payment.mode == PaymentMode.cash
         )
 
         if start_date:

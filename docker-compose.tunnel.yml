@@ -1,0 +1,43 @@
+# LOCAL access to the REAL docehr_nutrition database via an SSH tunnel.
+# Use this to view real data on your laptop (no dummy data, no local Postgres).
+#
+# STEP 1 — open the tunnel in a SEPARATE terminal and KEEP IT OPEN:
+#   ssh -N -L 15432:db:5432 <user>@<ssh-reachable-server-address>
+#   (This forwards the server-side  db:5432  to your laptop's  localhost:15432 .
+#    The server address must be SSH-reachable from your laptop. If the only
+#    address is the Tailscale IP 100.108.87.167, install Tailscale first.)
+#
+# STEP 2 — start the dashboard pointed at the tunnel:
+#   docker compose -f docker-compose.tunnel.yml up -d --build
+#
+# Then open http://localhost:8080
+services:
+  fastapi:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: fastapi-backend
+    restart: unless-stopped
+    ports:
+      - "8000:8000"
+    env_file:
+      - .env.production
+    environment:
+      # Override: connect through the SSH tunnel on the host (localhost:15432).
+      - DATABASE_URL=postgresql://docehr_nutrition:${DB_PASSWORD_ENC}@host.docker.internal:15432/docehr_nutrition
+      - INIT_DB=false
+      - SEED_DB=false
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    command: uvicorn main:app --host 0.0.0.0 --port 8000
+
+  frontend:
+    image: nginx:alpine
+    container_name: dashboard-frontend
+    restart: unless-stopped
+    ports:
+      - "8080:80"
+    volumes:
+      - ./consultant/frontend:/usr/share/nginx/html:ro
+    depends_on:
+      - fastapi

@@ -1,0 +1,6 @@
+[submodule "hermes-agent"]
+	path = hermes-agent
+	url = https://github.com/nousresearch/hermes-agent.git
+[submodule "hindsight"]
+	path = hindsight
+	url = https://github.com/vectorize-io/hindsight.git

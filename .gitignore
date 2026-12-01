@@ -16,6 +16,7 @@ consultant.log
 # Environment
 .env
 .env.local
+.env.production
 
 # IDE
 .vscode/
@@ -38,6 +39,4 @@ node_modules/
 *.db
 *.sqlite
 
-# Hermes
-hermes-agent/
-hindsight/
+# hermes-agent and hindsight are tracked as git submodules (see .gitmodules)

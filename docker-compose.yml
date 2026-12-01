@@ -1,0 +1,47 @@
+# PRODUCTION deployment (default).
+# Connects to the REAL docehr_nutrition database. It does NOT create or seed any
+# dummy data, and it does NOT run a local Postgres container (so no extra RAM).
+#
+# Prerequisites on the server:
+#   1. .env.production must be present (git-ignored, holds DB + LLM credentials).
+#   2. Set the external network below to the docker network your docehr_nutrition
+#      "db" service runs on (find it with:
+#         docker inspect -f '{{json .NetworkSettings.Networks}}' <db_container> ).
+#
+# Deploy:
+#   docker compose up -d --build
+#
+# For local testing with dummy data instead, use:
+#   docker compose -f docker-compose.demo.yml up -d
+services:
+  fastapi:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: fastapi-backend
+    restart: unless-stopped
+    ports:
+      - "8000:8000"
+    env_file:
+      - .env.production
+    networks:
+      - docehr
+    # Production: start the API directly. No init_db / no seed_data — the app only
+    # reads real-time data live from the real docehr_nutrition database per request.
+    command: uvicorn main:app --host 0.0.0.0 --port 8000
+
+  frontend:
+    image: nginx:alpine
+    container_name: dashboard-frontend
+    restart: unless-stopped
+    ports:
+      - "8080:80"
+    volumes:
+      - ./consultant/frontend:/usr/share/nginx/html:ro
+    depends_on:
+      - fastapi
+
+networks:
+  docehr:
+    external: true
+    name: CHANGE_ME_db_network

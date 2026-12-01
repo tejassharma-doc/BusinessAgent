@@ -968,7 +968,7 @@
     </div>
 
     <script>
-        const API_BASE_URL = window.location.origin + '/api';
+        const API_BASE_URL = 'http://localhost:8000';
         let selectedClinics = [];
         let currentView = 'dashboard';
         let currentTable = 'clinics';
@@ -1408,7 +1408,7 @@
             input.value = '';
 
             try {
-                const response = await fetch(`${API_BASE_URL}/chat`, {
+                const response = await fetch(`${API_BASE_URL}/api/chat`, {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({
@@ -1464,7 +1464,9 @@
 
             try {
                 const response = await fetch(`${API_BASE_URL}/database/${tableName}`);
+                console.log("API Response status:", response.status);
                 const data = await response.json();
+                console.log("Data received:", data);
 
                 if (data.rows && data.rows.length > 0) {
                     const columns = Object.keys(data.rows[0]);
@@ -1505,6 +1507,13 @@
         function selectTable(tableName) {
             loadTableData(tableName);
         }
+
+        // Initial load
+        window.addEventListener("DOMContentLoaded", () => {
+            console.log("Page loaded, API_BASE_URL:", window.location.origin + "/api");
+            // Load first table by default
+            loadTableData("clinics");
+        });
 
         // Auto-refresh
         function toggleAutoRefresh() {

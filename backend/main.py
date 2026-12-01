@@ -1,6 +1,8 @@
 from fastapi import FastAPI, Depends, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from sqlalchemy.orm import Session
+from sqlalchemy import text
 from typing import List
 import sys
 sys.path.append('/home/ubuntu/BusinessAgent/backend')
@@ -44,8 +46,16 @@ def root():
     }
 
 @app.get("/health")
-def health_check():
-    return {"status": "healthy", "database": "connected"}
+def health_check(db: Session = Depends(get_db)):
+    """Real health check — actually verifies the database connection."""
+    try:
+        db.execute(text("SELECT 1"))
+        return {"status": "healthy", "database": "connected"}
+    except Exception as e:
+        return JSONResponse(
+            status_code=503,
+            content={"status": "unhealthy", "database": "disconnected", "error": str(e)[:200]},
+        )
 
 @app.get("/clinics")
 def get_clinics(db: Session = Depends(get_db)):
